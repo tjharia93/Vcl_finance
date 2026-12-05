@@ -48,6 +48,13 @@ doc_events = {
     },
 }
 
+# /banking (ERPNext v16 core bank reconciliation): label journal suggestions whose
+# Reference No is blank with what the journal is ("Bank Charges - Co-op"). Calls ERPNext's
+# method first, so permissions, matching and ranking are unchanged. See banking/overrides.py.
+override_whitelisted_methods = {
+    "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_linked_payments": "vcl_finance.banking.overrides.get_linked_payments",
+}
+
 permission_query_conditions = {"VCL Finance Record": "vcl_finance.workspace.guards.record_query", "GL Entry": "vcl_finance.workspace.guards.gl_query"}
 before_migrate = ["vcl_finance.workspace.install.ensure_roles"]
 has_permission = {"VCL Finance Record": "vcl_finance.workspace.guards.record_has_permission", "GL Entry": "vcl_finance.workspace.guards.gl_has_permission"}

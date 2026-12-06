@@ -18,7 +18,9 @@ Last updated: **2026-11-12**
   Entry) and 083a1df (24/10, ETR invoice number field). Whether each has been migrated: unknown.
 - `app_version` in `hooks.py` is 0.1.0.
 - 30/10/2026: `main` and `hauzpay-import` hold the same code (d787dac): Hauz Pay statement import,
-  `move_row`, Hauz-Pay top-ups posting, the Frappe version range. The site deploys from `hauzpay-import`.
+  `move_row`, Hauz-Pay top-ups posting, the Frappe version range.
+- 06/12/2026: the site deploys from `main` (live 31d046e). Tanuj decided `main` is the only deploy branch;
+  `hauzpay-import` (1 commit behind main) is retired and goes with the git clean-up.
   Branch `claude/fc-dev-pages` has one commit (bf23375, 27/10, old finance dev routes to /fc-dev).
 - Reverted: the AR Control Check DocTypes (ed9ca9e, reverted 54f6b0e on 01/10).
 
@@ -90,6 +92,5 @@ Last updated: **2026-11-12**
    Trust the code.
 
 ## Open questions
-- Which `main` commit is live, and is any migrate pending? — Tanuj.
-- Switch the Frappe Cloud bench from `hauzpay-import` to `main` (now identical)? — Tanuj.
+- Is any migrate pending for the live commit? — Tanuj.
 - How is `test_monthly_vat_report` meant to run (it needs `frappe`)? — unknown.

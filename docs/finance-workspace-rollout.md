@@ -17,7 +17,7 @@ ERPNext management actuals remain provisional. Revenue and posted costs remain u
 ## Deploy and migrate
 
 1. Record the current app commit and create a Frappe Cloud backup before deployment. Keep the matching Web Page backup from `release-backups/` locally.
-2. Build the established `hauzpay-import` release, with only `vcl_finance` advanced to this commit. Keep unrelated app revisions pinned. The repository's main and deployment branch are maintained together.
+2. Build from `main` (the only deploy branch since 06/12/2026), with only `vcl_finance` advanced to this commit. Keep unrelated app revisions pinned.
 3. Run the normal site migration. The `before_migrate` hook creates three roles before model sync; the post-model-sync patch creates settings and additive read permissions. It assigns no users, leaves native submission permissions intact, and leaves phases 2, 3 and 4 disabled. The optional journal guard and sync-lock attestation default off.
 4. Verify `vcl_finance.workspace.api.capabilities` for the pilot accounts and each permitted company. Confirm the two new DocTypes exist, old petty-cash hooks still run, the scheduler is resumed if Frappe Cloud paused it, and existing operational pages load.
 5. Complete the acceptance checks below before enabling each phase. Never use genuine transactions for end-to-end posting tests unless explicitly selected by the user.

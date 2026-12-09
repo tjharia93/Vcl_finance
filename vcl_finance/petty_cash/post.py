@@ -46,7 +46,9 @@ from vcl_finance.petty_cash.api import PETTY_PRIV
 # would put Bahati's cash movement in Vimit's books, and the journal would still
 # balance — which is exactly why it has to be keyed on both.
 FLOAT_CASH_ACCOUNT = {
-    ("Vimit Converters Limited", "Cash"): "1110 - Cash - VCL",
+    # The tin's own account since 09/12/2026, kept apart from 1110 (the sales cash
+    # account) so the float can be read off the ledger and checked against the count.
+    ("Vimit Converters Limited", "Cash"): "Petty Cash - Cash Float - VCL",
     ("Vimit Converters Limited", "Hauz-Pay"): "Hauz-Pay Wallet - VCL",
     # One tin, but the money belongs to whoever the line was for. A Bahati line
     # credits Bahati's cash, and that is the whole reason this is keyed on the
@@ -71,6 +73,9 @@ def cash_account(company, float_name):
         # accounts, so a replayed week posts to the same accounts as the week it copies.
         account = FLOAT_CASH_ACCOUNT.get((company or R.COMPANY, "Cash"))
     return account
+
+# The voucher category that never posts on its own: Finance picks the account per line.
+OTHER_KEY = "OT"
 
 # A line's own state in the run.
 POSTED = "posted"      # already in a journal
@@ -122,13 +127,21 @@ def _classify(e):
 
     chosen = e.get("posting_account")
     if C.is_topup(e):
-        # A wallet top-up posts Dr the float / Cr the bank, and the bank is chosen per
-        # line: the Replenishment route is shared with the Cash tin, where it never posts.
+        # A top-up posts Dr the float / Cr where the money came from. The source is the
+        # account picked on the line, else the Replenishment route's default map row
+        # (key left blank) once that row is approved with an account.
         if chosen:
             return READY, chosen, None
-        return BLOCKED, None, "Top-up: pick the bank it came from"
+        source = R.topup_source(e.get("company"))
+        if source:
+            return READY, source, None
+        return BLOCKED, None, "Top-up: pick the account the money came from"
     if chosen:
         return READY, chosen, None
+    if e.get("source_type") == "Voucher Category" and (e.get("source_key") or "").strip().upper() == OTHER_KEY:
+        # "Other" is not a category the books can use. Finance picks the account for the
+        # line at approval; nothing is mapped for Other on purpose.
+        return BLOCKED, None, "Category is Other: pick the account for this line"
 
     r = R.resolve(e)
     if r["outcome"] == R.NEVER:

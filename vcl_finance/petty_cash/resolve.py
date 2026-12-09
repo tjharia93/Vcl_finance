@@ -77,6 +77,18 @@ def _map_row(company, source_type, source_key):
     return default[0] if default else None
 
 
+def topup_source(company=None):
+    """Where a top-up's money came from by default: the Replenishment route's family
+    default row (key blank), when it is approved, posts, and names an account."""
+    row = frappe.get_all(
+        "Posting Map",
+        filters={"company": company or COMPANY, "source_type": "Replenishment", "source_key": ""},
+        fields=["erp_account", "approved", "never_post"], limit_page_length=1)
+    if row and row[0].approved and not row[0].never_post and row[0].erp_account:
+        return row[0].erp_account
+    return None
+
+
 def resolve(entry, company=None):
     """Resolve one entry (a dict or a Document) to its route.
 

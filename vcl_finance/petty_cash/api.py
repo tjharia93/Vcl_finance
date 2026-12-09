@@ -904,10 +904,16 @@ def approve_week(sheet, revision=None):
             f"(KES {sum(flt(e['amount']) for e in open_entries):,.2f}). Approve every entry first, "
             f"then approve the week. Not approved: {listed}{more}.",
             title="Entries still open")
+    # Approving the week is the last sign-off and it posts the week (agreed 09/12/2026).
+    # So it is refused while anything would stop the posting, and if the posting fails
+    # the approval rolls back with it.
+    from vcl_finance.petty_cash import weekpost
+    weekpost.check_before_approval(doc.name)
     doc.status = "Approved"
     doc.approved_by = frappe.session.user
     doc.approved_on = frappe.utils.now_datetime()
     doc.save()
+    posted = weekpost.post_on_approval(doc.name)
     if cint(doc.native_lines):
         # Say which it was: the historical difference merely carried, or a new exception
         # for this week approved. They are different things and are recorded as such.
@@ -925,7 +931,7 @@ def approve_week(sheet, revision=None):
     out = {"name": doc.name, "status": doc.status,
            "approved_by": doc.approved_by, "approved_on": str(doc.approved_on),
            "expected_close": doc.expected_close,
-           "cash_count_end": doc.cash_count_end, "variance": doc.variance}
+           "cash_count_end": doc.cash_count_end, "variance": doc.variance, "posted": posted}
     if cint(doc.native_lines):
         out["cash"] = native.cash_position(doc.name)
     return out

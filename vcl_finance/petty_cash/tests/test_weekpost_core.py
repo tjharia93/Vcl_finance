@@ -13,7 +13,10 @@ _spec.loader.exec_module(C)
 
 
 def entry(name, amount, source_type="Voucher Category", **kw):
-    return dict(name=name, amount=amount, source_type=source_type, receipt="x.png", **kw)
+    base = dict(name=name, amount=amount, source_type=source_type, receipt="x.png",
+                etr_received=1, etr_cu_invoice_no="0040123456789")
+    base.update(kw)
+    return base
 
 
 class SplitVat(unittest.TestCase):
@@ -50,10 +53,21 @@ class SplitVat(unittest.TestCase):
 
 
 class Effective(unittest.TestCase):
-    def test_blank_is_not_reviewed(self):
-        t, net, vat, problem = C.effective_vat(entry("a", 100))
-        self.assertIsNone(t)
-        self.assertEqual(problem, "VAT not reviewed")
+    def test_blank_with_etr_and_cu_number_is_standard(self):
+        self.assertEqual(C.effective_vat(entry("a", 1160)), ("Standard 16%", 1000.0, 160.0, None))
+
+    def test_blank_fuel_with_etr_is_petrol(self):
+        self.assertEqual(C.effective_vat(entry("a", 1080, "Bike Fuel")), ("Petrol 8%", 1000.0, 80.0, None))
+
+    def test_blank_without_etr_is_no_vat(self):
+        e = entry("a", 1160, etr_received=0, etr_cu_invoice_no=None, pc_received=1)
+        self.assertEqual(C.effective_vat(e), ("No VAT", 1160.0, 0.0, None))
+
+    def test_etr_without_cu_number_is_no_vat(self):
+        self.assertEqual(C.effective_vat(entry("a", 1160, etr_cu_invoice_no=" "))[0], "No VAT")
+
+    def test_hand_set_treatment_wins_over_the_rule(self):
+        self.assertEqual(C.effective_vat(entry("a", 1160, vat_treatment="Exempt"))[:3], ("Exempt", 1160.0, 0.0))
 
     def test_wages_and_loan_need_nothing(self):
         for st in ("Wages Entry", "Loan"):
@@ -92,18 +106,17 @@ class Effective(unittest.TestCase):
         with self.assertRaises(C.VatError):
             C.split_vat(1000, "Standard 16%", "abc")
 
-    def test_vat_without_receipt_is_a_problem(self):
-        e = entry("a", 1160, vat_treatment="Standard 16%")
-        e["receipt"] = None
-        self.assertEqual(C.effective_vat(e)[3], "VAT claimed with no receipt")
+    def test_vat_on_a_photo_or_voucher_only_is_a_problem(self):
+        e = entry("a", 1160, vat_treatment="Standard 16%", etr_received=0, pc_received=1)
+        self.assertEqual(C.effective_vat(e)[3], "VAT claimed without an ETR and its CU invoice number")
 
     def test_no_vat_needs_no_receipt(self):
         e = entry("a", 100, vat_treatment="No VAT")
         e["receipt"] = None
         self.assertIsNone(C.effective_vat(e)[3])
 
-    def test_etr_flag_counts_as_evidence(self):
-        e = entry("a", 1160, vat_treatment="Standard 16%", etr_received=1)
+    def test_etr_with_cu_number_counts_as_evidence_without_a_photo(self):
+        e = entry("a", 1160, vat_treatment="Standard 16%")
         e["receipt"] = None
         self.assertIsNone(C.effective_vat(e)[3])
 

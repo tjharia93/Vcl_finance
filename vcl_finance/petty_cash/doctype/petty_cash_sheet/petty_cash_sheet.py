@@ -124,10 +124,6 @@ def _lock_norm(value, kind):
     return str(value).strip() if value is not None else ""
 
 
-
-# Floats no new week may be started on. Their existing sheets are kept.
-RETIRED_FLOATS = {"Hauz-Pay"}
-
 class PettyCashSheet(Document):
     """Parent weekly petty-cash record. Owns the voucher / parking / misc / wages child tables."""
 
@@ -156,10 +152,6 @@ class PettyCashSheet(Document):
         return super().save(*args, **kwargs)
 
     def validate(self):
-        if self.is_new() and self.float in RETIRED_FLOATS:
-            # Hauz-Pay was taken off as a float on 09/12/2026. Its past weeks stay as they are.
-            frappe.throw(_("{0} is no longer a petty cash float. Record the week on the Cash float.").format(self.float),
-                         title=_("Float retired"))
         self.guard_locked_write()
         # Before anything pads or sorts the rows: the switch is judged on what the
         # client actually sent.

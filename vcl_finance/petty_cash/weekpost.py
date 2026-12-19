@@ -63,7 +63,7 @@ def _sheet(week_ending, float_name):
 
 ENTRY_FIELDS = ["name", "txn_date", "float", "company", "source_type", "source_key", "recipient", "notes", "memo",
                 "amount", "cash_in", "status", "cancelled", "posting_account", "qbo_account", "journal_entry",
-                "posted_on", "receipt", "receipt_etr", "pc_received", "etr_received", "vat_treatment",
+                "posted_on", "receipt", "receipt_etr", "pc_received", "etr_received", "etr_cu_invoice_no", "vat_treatment",
                 "vat_amount", "net_amount", "vat_basis", "qbo_queue", "sync_state", "exclude_from_posting",
                 "exclude_reason", "supplier_ref"]
 
@@ -443,7 +443,16 @@ def post_erp(week_ending, float_name=None, line_mode="grouped", allow_partial=0,
     return out
 
 
-def _post_companies(by_company, b, float_name, week_ending, line_mode, made, stamp):
+def _review_required():
+    """The Finance workspace can require a review before any journal is submitted. When it
+    does, a journal posted on approval is left as a draft for that review."""
+    if not frappe.db.exists("DocType", "VCL Finance Workspace Settings"):
+        return False
+    st = frappe.get_single("VCL Finance Workspace Settings")
+    return bool(st.get("phase_2") and st.get("journal_review_required"))
+
+
+def _post_companies(by_company, b, float_name, week_ending, line_mode, made, stamp, submit=False):
     for company, new_lines in sorted(by_company.items()):
         cash = P.cash_account(company, float_name)
         vat_acct = C.VAT_ACCOUNT.get(company)
@@ -474,7 +483,11 @@ def _post_companies(by_company, b, float_name, week_ending, line_mode, made, sta
             je.append("accounts", {"account": r["account"], "debit_in_account_currency": r["debit"],
                                    "credit_in_account_currency": r["credit"], "user_remark": r["remark"]})
         je.flags.ignore_permissions = True
-        je.save()                                            # DRAFT. Never submitted.
+        je.save()                                            # DRAFT, unless approving the week submits it
+        submitted = False
+        if submit and not _review_required():
+            je.submit()
+            submitted = True
 
         for e in new_lines:
             frappe.db.set_value("Petty Cash Entry", e["name"], {
@@ -482,6 +495,7 @@ def _post_companies(by_company, b, float_name, week_ending, line_mode, made, sta
                 "vat_treatment": e["_treatment"], "vat_amount": e["_vat"], "net_amount": e["_net"],
             }, update_modified=False)
         made.append({"journal": je.name, "company": company, "lines": len(lines), "journal_rows": len(rows_),
+                     "submitted": submitted,
                      "gross": totals["gross"], "vat": totals["vat"], "url": f"/app/journal-entry/{je.name}"})
 
 
@@ -501,6 +515,14 @@ def stage_qbo(week_ending, float_name=None, **kwargs):
     sheet = _sheet(week_ending, float_name)             # re-read under the lock
     if sheet["status"] != "Approved":
         frappe.throw(_("The week must be approved before it goes to QuickBooks."))
+    out = _stage(sheet, week_ending, float_name)
+    frappe.db.commit()
+    return out
+
+
+def _stage(sheet, week_ending, float_name):
+    """Build and save the week's QuickBooks staging row, unapproved. No lock, no commit:
+    the caller holds the week lock and owns the transaction."""
     rows, b = _survey(week_ending, float_name)
     if not b[P.POSTED]:
         frappe.throw(_("Post the week to ERPNext first. The QuickBooks expense is built from what ERPNext holds."))
@@ -546,12 +568,75 @@ def stage_qbo(week_ending, float_name=None, **kwargs):
     for n in staged:
         frappe.db.set_value("Petty Cash Entry", n, "qbo_queue", row.name, update_modified=False)
     frappe.db.set_value(SHEET, sheet["name"], "qbo_queue", row.name, update_modified=False)
-    frappe.db.commit()
     return {"queue_row": row.name, "doc_number": doc_number, "lines": len(groups), "entries": len(staged),
             "not_for_quickbooks": _not_for_qbo(b[P.POSTED]),
             "held": [{"reason": k, "lines": len(v), "entries": [x["name"] for x in v]} for k, v in blocked.items()],
             "amount": row.total_out, "blocked": row.block_reason, "approved": False, "payload": payload,
             "warning": Q.overlap_warning(week_ending, float_name)["message"], "runner": RUNNER}
+
+
+def check_before_approval(sheet_name):
+    """Refuse to approve a week that could not then be posted.
+
+    Approving the week is the last sign-off and posts it, so every gate except "the week
+    is approved" must already pass, and no line may be held. Raises with the reasons.
+    """
+    head = frappe.db.get_value(SHEET, sheet_name, ["week_ending", "float"], as_dict=True)
+    week_ending, float_name = str(head.week_ending), head.float
+    sheet = dict(_sheet(week_ending, float_name), status="Approved")
+    rows, b = _survey(week_ending, float_name)
+    bad = [g for g in _gates(sheet, rows, b, _carry(b)) if not g["ok"]]
+    held = {}
+    for e in b[P.BLOCKED]:
+        held.setdefault(e["_reason"] or "Held", []).append(e)
+    if bad or held:
+        lines = [f"<b>{g['label']}</b>: {g['detail'] or 'not met'}" for g in bad]
+        lines += [f"<b>{len(v)} line(s) held</b>: {k} ({', '.join(x['name'] for x in v[:8])}"
+                  f"{' and more' if len(v) > 8 else ''})" for k, v in sorted(held.items())]
+        frappe.throw("Approving the week posts it, so these must be fixed first:<br>" + "<br>".join(lines),
+                     title=_("The week cannot be posted yet"))
+
+
+def post_on_approval(sheet_name):
+    """Post an approved week: the ERPNext journal raised AND submitted, one per company.
+
+    Called by ``api.approve_week`` inside its own transaction and week lock, after
+    ``check_before_approval``. If anything fails the whole approval rolls back.
+
+    The journal is left as a draft only when the Finance workspace requires a review
+    before submission. QuickBooks is staged and approved for the runner only when the
+    site config sets ``petty_cash_qbo_on_approval`` (off until the QBO petty cash
+    true-up is done).
+    """
+    head = frappe.db.get_value(SHEET, sheet_name, ["week_ending", "float"], as_dict=True)
+    week_ending, float_name = str(head.week_ending), head.float
+    rows, b = _survey(week_ending, float_name)
+    out = {"journals": [], "quickbooks": None}
+    if b[P.READY]:
+        by_company = {}
+        for e in b[P.READY]:
+            by_company.setdefault(e.get("company") or R.COMPANY, []).append(e)
+        made, stamp = [], now_datetime()
+        _post_companies(by_company, b, float_name, week_ending, "grouped", made, stamp, submit=True)
+        if len(made) == 1:
+            frappe.db.set_value(SHEET, sheet_name, "journal_entry", made[0]["journal"], update_modified=False)
+        _record_postings(sheet_name, made, stamp)
+        frappe.db.set_value(SHEET, sheet_name, {"last_posting_error": None, "last_posting_on": stamp},
+                            update_modified=False)
+        out["journals"] = made
+    if cint(frappe.conf.get("petty_cash_qbo_on_approval")):
+        sheet = _sheet(week_ending, float_name)
+        posted = _survey(week_ending, float_name)[1][P.POSTED]
+        if any(not cint(e.get("cash_in")) and R.posts_to_qbo(e.get("company")) for e in posted):
+            staged = _stage(sheet, week_ending, float_name)
+            if not staged.get("blocked"):
+                row = frappe.get_doc(Q.QUEUE, staged["queue_row"])
+                row.approved, row.approved_by, row.approved_at = 1, frappe.session.user, now_datetime()
+                row.flags.ignore_permissions = True
+                row.save()
+                staged["approved"] = True
+            out["quickbooks"] = staged
+    return out
 
 
 def discard_drafts(sheet_name):

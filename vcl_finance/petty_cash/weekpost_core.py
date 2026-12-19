@@ -20,8 +20,19 @@ Finance may type the VAT the receipt actually shows instead of the computed figu
 treatment that carries a rate.
 
 Wages and Loan entries can never carry VAT, so they take "Not applicable" without
-anyone setting it. Everything else must be set explicitly before it can be posted:
-a blank is "not reviewed yet", which is different from "reviewed, no VAT".
+anyone setting it.
+
+VAT BY RULE (agreed with Tanuj 09/12/2026)
+------------------------------------------
+Nobody reviews VAT line by line any more. A line with no treatment set takes one by rule:
+
+* an ETR receipt (``etr_received``) WITH its Control Unit invoice number -> Standard 16%,
+  or Petrol 8% on a fuel route (``PETROL_ROUTES``);
+* anything else -> No VAT.
+
+Finance can still set a treatment by hand on a line, and that wins. VAT is only ever
+claimed against an ETR with a CU invoice number: a photo or an internal petty cash
+voucher is not a tax invoice, so it supports the payment but not a VAT claim.
 
 POSTING SHAPE
 -------------
@@ -54,11 +65,13 @@ TREATMENT_ORDER = list(TREATMENTS)
 # Replenishment is a top-up of the float: money moving between our own accounts.
 AUTO_NOT_APPLICABLE = {"Wages Entry", "Loan", "Replenishment"}
 
-# Floats whose top-ups are posted to ERPNext (Dr the float, Cr the bank it came from).
-# Hauz-Pay is a wallet topped up from the bank, so the transfer has to be booked
-# somewhere and petty cash is the only place that books it. Cash-tin top-ups stay
-# never-post. QuickBooks never gets a top-up from here.
-TOPUP_FLOATS = {"Hauz-Pay"}
+# Floats whose top-ups are posted to ERPNext (Dr the float, Cr where the money came from).
+# Since 09/12/2026 the Cash tin books its top-ups too, so its float account moves with the
+# money and can be read against the count. QuickBooks never gets a top-up from here.
+TOPUP_FLOATS = {"Hauz-Pay", "Cash"}
+
+# Routes whose ETR is a fuel receipt, VAT'd at the 8% petrol rate.
+PETROL_ROUTES = {"Bike Fuel"}
 
 
 def is_topup(e: dict) -> bool:
@@ -82,9 +95,21 @@ def r2(x) -> float:
 
 
 def has_evidence(e: dict) -> bool:
-    """Is there any receipt on the entry? VAT cannot be claimed on nothing."""
-    return bool(e.get("receipt") or e.get("receipt_etr")
-                or int(e.get("pc_received") or 0) or int(e.get("etr_received") or 0))
+    """Can VAT be claimed on this entry? Only against an ETR with its CU invoice number.
+
+    A photo or a petty cash voucher supports the payment, not a VAT claim: KRA allows
+    input VAT only on a tax invoice, which for a till purchase is the ETR.
+    """
+    return bool(int(e.get("etr_received") or 0) and (e.get("etr_cu_invoice_no") or "").strip())
+
+
+def auto_treatment(e: dict) -> str:
+    """The VAT treatment a line takes when nobody has set one by hand."""
+    if int(e.get("cash_in") or 0) or e.get("source_type") in AUTO_NOT_APPLICABLE:
+        return "Not applicable"
+    if has_evidence(e):
+        return "Petrol 8%" if e.get("source_type") in PETROL_ROUTES else "Standard 16%"
+    return "No VAT"
 
 
 def split_vat(gross, treatment, vat_override=None):
@@ -128,10 +153,8 @@ def effective_vat(e: dict):
     """
     gross = r2(e.get("amount"))
     t = (e.get("vat_treatment") or "").strip() or None
-    if not t and (e.get("source_type") in AUTO_NOT_APPLICABLE or int(e.get("cash_in") or 0)):
-        t = "Not applicable"
     if not t:
-        return None, gross, 0.0, "VAT not reviewed"
+        t = auto_treatment(e)
     if t not in TREATMENTS:
         return t, gross, 0.0, f"Unknown VAT treatment {t}"
     rated = bool(TREATMENTS[t]["rate"])
@@ -146,7 +169,7 @@ def effective_vat(e: dict):
     except VatError as exc:
         return t, gross, 0.0, str(exc)
     if vat and not has_evidence(e):
-        return t, net, vat, "VAT claimed with no receipt"
+        return t, net, vat, "VAT claimed without an ETR and its CU invoice number"
     return t, net, vat, None
 
 

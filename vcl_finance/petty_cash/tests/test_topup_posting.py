@@ -1,10 +1,10 @@
-"""Hauz-Pay top-ups through the posting layer: ``post._classify``, ``weekpost._gates`` and
+"""Float top-ups through the posting layer: ``post._classify``, ``weekpost._gates`` and
 ``weekpost._qbo_lines`` against a minimal stand-in for Frappe. No bench needed:
 
     cd ~/projects/Vcl_finance && python3 -m unittest vcl_finance.petty_cash.tests.test_topup_posting -v
 
 A top-up on the Hauz-Pay float posts to ERPNext only (Dr the wallet, Cr the bank chosen on
-the line). A cash-in on the Cash tin stays never-post, exactly as before.
+the line). Since 09/12/2026 a Cash-tin top-up posts the same way (Dr the tin, Cr its source).
 """
 import sys
 import types
@@ -69,7 +69,10 @@ finally:
         else:
             sys.modules[k] = v
 
-# The Replenishment route is shared with the Cash tin, where it is marked never-post.
+# No default top-up source is set in the map unless a test says so.
+R.topup_source = lambda company=None: None
+
+# The Replenishment route's keyed rows are marked never-post.
 R.resolve = lambda e, company=None: {"outcome": R.NEVER, "erp_account": None, "qbo_account": None,
                                      "tax_code": None, "reason": "Float top-up, booked at the bank",
                                      "map_row": "PM-REPL"}
@@ -100,14 +103,33 @@ class Classify(unittest.TestCase):
     def test_hauzpay_topup_with_bank_is_ready(self):
         self.assertEqual(P._classify(topup(account="Co-OP - VCL")), (P.READY, "Co-OP - VCL", None))
 
-    def test_hauzpay_topup_without_bank_is_held_in_plain_words(self):
+    def test_topup_without_source_is_held_in_plain_words(self):
         state, account, reason = P._classify(topup())
         self.assertEqual((state, account), (P.BLOCKED, None))
-        self.assertEqual(reason, "Top-up: pick the bank it came from")
+        self.assertEqual(reason, "Top-up: pick the account the money came from")
 
-    def test_cash_tin_topup_stays_never_post(self):
-        state, _, _ = P._classify(topup(float_="Cash"))
-        self.assertEqual(state, P.EXCLUDED)
+    def test_cash_tin_topup_now_posts_like_hauzpay(self):
+        self.assertEqual(P._classify(topup(float_="Cash", account="1110 - Cash - VCL")),
+                         (P.READY, "1110 - Cash - VCL", None))
+        self.assertEqual(P._classify(topup(float_="Cash"))[0], P.BLOCKED)
+
+    def test_topup_takes_the_default_source_from_the_map(self):
+        saved = R.topup_source
+        R.topup_source = lambda company=None: "1110 - Cash - VCL"
+        try:
+            self.assertEqual(P._classify(topup(float_="Cash")), (P.READY, "1110 - Cash - VCL", None))
+            # an account picked on the line still wins
+            self.assertEqual(P._classify(topup(float_="Cash", account="Co-OP - VCL"))[1], "Co-OP - VCL")
+        finally:
+            R.topup_source = saved
+
+    def test_other_category_is_held_until_an_account_is_picked(self):
+        e = dict(name="PCE-9", float="Cash", company="Vimit Converters Limited", source_type="Voucher Category",
+                 source_key="OT", amount=500, cash_in=0, status="Approved", cancelled=0,
+                 posting_account=None, journal_entry=None)
+        self.assertEqual(P._classify(e), (P.BLOCKED, None, "Category is Other: pick the account for this line"))
+        e["posting_account"] = "5208.1 - Staff Welfare - VCL"
+        self.assertEqual(P._classify(e)[0], P.READY)
 
     def test_unapproved_topup_is_not_ready(self):
         self.assertEqual(P._classify(topup(account="Co-OP - VCL", status="Unapproved"))[0], P.BLOCKED)
@@ -124,9 +146,9 @@ class Vat(unittest.TestCase):
     def test_any_cash_in_is_not_applicable(self):
         self.assertIsNone(C.effective_vat(dict(name="x", amount=50, cash_in=1, source_type="Voucher Category"))[3])
 
-    def test_is_topup_is_hauzpay_cash_in_only(self):
+    def test_is_topup_is_any_float_cash_in(self):
         self.assertTrue(C.is_topup(topup()))
-        self.assertFalse(C.is_topup(topup(float_="Cash")))
+        self.assertTrue(C.is_topup(topup(float_="Cash")))
         self.assertFalse(C.is_topup(topup(cash_in=0)))
 
 
@@ -139,14 +161,13 @@ class Gates(unittest.TestCase):
         self.assertTrue(self.gate([topup(account="Co-OP - VCL")], "no_cash_in")["ok"])
         self.assertTrue(self.gate([topup(account="Co-OP - VCL")], "vat")["ok"])
 
-    def test_hauzpay_topup_without_bank_holds_the_accounts_gate(self):
+    def test_topup_without_source_holds_the_accounts_gate(self):
         g = self.gate([topup()], "accounts")
         self.assertFalse(g["ok"])
-        self.assertIn("pick the bank", g["detail"])
+        self.assertIn("pick the account the money came from", g["detail"])
 
-    def test_cash_tin_cash_in_with_an_account_still_fails(self):
-        # Someone put an account on a Cash-tin top-up: it must still not post.
-        self.assertFalse(self.gate([topup(float_="Cash", account="Co-OP - VCL")], "no_cash_in")["ok"])
+    def test_cash_tin_topup_with_a_source_passes_the_cash_in_gate(self):
+        self.assertTrue(self.gate([topup(float_="Cash", account="Co-OP - VCL")], "no_cash_in")["ok"])
 
 
 class QuickBooks(unittest.TestCase):

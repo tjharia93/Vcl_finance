@@ -86,3 +86,6 @@ jinja = {
         "vcl_finance.petty_cash.api.petty_cash_loan_rows",
     ],
 }
+
+# Native Desk accounting review: append its shortcut after Workspace/Page sync.
+after_migrate = ["vcl_finance.petty_cash.desk_review.add_accounting_shortcut"]

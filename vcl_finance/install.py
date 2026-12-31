@@ -7,3 +7,6 @@ def after_install():
 
     petty_cash()
     book_alignment()
+
+    from vcl_finance.petty_cash.desk_review import add_accounting_shortcut
+    add_accounting_shortcut()

@@ -123,6 +123,9 @@ def week(week_ending, float_name="Cash"):
             problems.append("Not signed yet")
         if e.get("_vat_problem"):
             problems.append(e["_vat_problem"])
+        vat_documentation_pending = C.vat_documentation_pending(e)
+        if vat_documentation_pending:
+            problems.append("VAT recorded manually; ETR documentation pending")
         if state == P.BLOCKED and e.get("_reason") and e["_reason"] != "Not approved yet":
             problems.append(e["_reason"])
         if not (e.get("receipt") or e.get("receipt_etr")) and not cint(e.get("cash_in")):
@@ -135,6 +138,7 @@ def week(week_ending, float_name="Cash"):
             "pc": cint(e.get("pc_received")), "etr": cint(e.get("etr_received")),
             "slip_no": e.get("voucher_no"), "receipt_no": e.get("supplier_ref") or e.get("etr_cu_invoice_no") or "",
             "vat_treatment": e.get("_treatment") or "", "vat_amount": flt(e.get("_vat"), 2), "vat_fixed": bool(vat_fixed),
+            "vat_documentation_pending": vat_documentation_pending,
             "erp_account": erp, "erp_from_map": bool(res.get("erp_account")) and erp == res.get("erp_account"),
             "erp_proposed": res.get("erp_account"),
             "in_qbo": in_qbo, "qbo_account": qbo_id, "qbo_label": _qbo_label(qbo_id), "qbo_why": qbo_why,
@@ -183,7 +187,14 @@ def save_line(entry, receipt_no=None, vat_treatment=None, vat_amount=None, erp_a
 
     if vat_treatment and doc.source_type not in C.AUTO_NOT_APPLICABLE and not cint(doc.cash_in):
         va = None if vat_amount in (None, "") else flt(vat_amount)
-        if vat_treatment != (doc.vat_treatment or "") or va is not None or (receipt_no or "") != (doc.supplier_ref or ""):
+        manual_needs_recording = (
+            bool(C.TREATMENTS.get(vat_treatment, {}).get("rate"))
+            and not C.has_evidence(doc.as_dict())
+            and not C.has_manual_vat_reference(doc.as_dict())
+        )
+        if (vat_treatment != (doc.vat_treatment or "") or va is not None
+                or (receipt_no is not None and (receipt_no or "").strip() != (doc.supplier_ref or ""))
+                or manual_needs_recording):
             V._apply(doc, vat_treatment, va, receipt_no if receipt_no is not None else None)
             doc.reload()
 

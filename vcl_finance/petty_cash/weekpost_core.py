@@ -30,9 +30,11 @@ Nobody reviews VAT line by line any more. A line with no treatment set takes one
   or Petrol 8% on a fuel route (``PETROL_ROUTES``);
 * anything else -> No VAT.
 
-Finance can still set a treatment by hand on a line, and that wins. VAT is only ever
-claimed against an ETR with a CU invoice number: a photo or an internal petty cash
-voucher is not a tax invoice, so it supports the payment but not a VAT claim.
+Finance can still set a treatment by hand on a line, and that wins. Where the tax
+invoice is available to Accounts but its ETR tick/photo is pending, an explicit
+manual VAT selection with an invoice reference may be booked. It does not mark the
+ETR as received or verified. A photo or internal voucher alone never enables VAT.
+Unattended/default VAT still requires the ETR tick and CU number.
 
 POSTING SHAPE
 -------------
@@ -95,12 +97,47 @@ def r2(x) -> float:
 
 
 def has_evidence(e: dict) -> bool:
-    """Can VAT be claimed on this entry? Only against an ETR with its CU invoice number.
-
-    A photo or a petty cash voucher supports the payment, not a VAT claim: KRA allows
-    input VAT only on a tax invoice, which for a till purchase is the ETR.
-    """
+    """Recorded ETR evidence: keep its actual status separate from manual VAT coding."""
     return bool(int(e.get("etr_received") or 0) and (e.get("etr_cu_invoice_no") or "").strip())
+
+
+def manual_invoice_reference(e: dict) -> str:
+    """An actual invoice reference entered by Accounts, not an internal slip number.
+
+    supplier_ref may be a plain invoice number or the existing PIN|CU convention.
+    The separately recorded CU number is useful even if the ETR tick is pending.
+    """
+    cu = (e.get("etr_cu_invoice_no") or "").strip()
+    ref = (e.get("supplier_ref") or "").strip()
+    if "|" in ref:
+        ref = ref.partition("|")[2].strip()
+    return cu or ref
+
+
+def has_manual_vat_reference(e: dict) -> bool:
+    """Only an explicit, stamped, current VAT decision can bypass the ETR tick.
+
+    Automatic or old unstamped treatment values must not start claiming VAT merely
+    because a receipt reference exists. Actual ETR evidence is still unchanged.
+    """
+    t = (e.get("vat_treatment") or "").strip()
+    return bool(
+        not int(e.get("cash_in") or 0)
+        and e.get("source_type") not in AUTO_NOT_APPLICABLE
+        and TREATMENTS.get(t, {}).get("rate")
+        and e.get("vat_set_by")
+        and e.get("vat_set_on")
+        and e.get("vat_basis") == vat_basis(e.get("amount"), t)
+        and manual_invoice_reference(e)
+    )
+
+
+def vat_documentation_pending(e: dict) -> bool:
+    """A manual positive VAT decision whose ETR evidence is not yet recorded."""
+    if has_evidence(e) or not has_manual_vat_reference(e):
+        return False
+    _, _, vat, problem = effective_vat(e)
+    return bool(vat and not problem)
 
 
 def auto_treatment(e: dict) -> str:
@@ -168,8 +205,8 @@ def effective_vat(e: dict):
             net, vat = split_vat(gross, t)
     except VatError as exc:
         return t, gross, 0.0, str(exc)
-    if vat and not has_evidence(e):
-        return t, net, vat, "VAT claimed without an ETR and its CU invoice number"
+    if vat and not has_evidence(e) and not has_manual_vat_reference(e):
+        return t, net, vat, "VAT needs ETR evidence or an explicitly recorded manual VAT decision with an invoice reference"
     return t, net, vat, None
 
 

@@ -108,7 +108,7 @@ class Effective(unittest.TestCase):
 
     def test_vat_on_a_photo_or_voucher_only_is_a_problem(self):
         e = entry("a", 1160, vat_treatment="Standard 16%", etr_received=0, pc_received=1)
-        self.assertEqual(C.effective_vat(e)[3], "VAT claimed without an ETR and its CU invoice number")
+        self.assertEqual(C.effective_vat(e)[3], "VAT needs ETR evidence or an explicitly recorded manual VAT decision with an invoice reference")
 
     def test_no_vat_needs_no_receipt(self):
         e = entry("a", 100, vat_treatment="No VAT")
@@ -119,6 +119,53 @@ class Effective(unittest.TestCase):
         e = entry("a", 1160, vat_treatment="Standard 16%")
         e["receipt"] = None
         self.assertIsNone(C.effective_vat(e)[3])
+
+
+class ManualVat(unittest.TestCase):
+    def manual(self, treatment="Standard 16%", amount=1700, **kw):
+        base = dict(etr_received=0, etr_cu_invoice_no="", receipt=None,
+                    receipt_etr=None, supplier_ref="INV-123", vat_treatment=treatment,
+                    vat_basis=C.vat_basis(amount, treatment),
+                    vat_amount=C.split_vat(amount, treatment)[1],
+                    vat_set_by="finance@example.test", vat_set_on="2026-12-31")
+        base.update(kw)
+        return entry("PCE-test", amount, **base)
+
+    def test_manual_vat_without_tick_or_photo(self):
+        e = self.manual()
+        self.assertEqual(C.effective_vat(e), ("Standard 16%", 1465.52, 234.48, None))
+        self.assertFalse(C.has_evidence(e))
+        self.assertTrue(C.vat_documentation_pending(e))
+
+    def test_petrol_and_manual_override(self):
+        e = self.manual("Petrol 8%", 1080, vat_amount=79.99)
+        self.assertEqual(C.effective_vat(e), ("Petrol 8%", 1000.01, 79.99, None))
+
+    def test_reference_only_does_not_enable_auto_vat(self):
+        e = self.manual(vat_treatment="", vat_basis="", vat_set_by=None, vat_set_on=None)
+        self.assertEqual(C.effective_vat(e), ("No VAT", 1700.0, 0.0, None))
+
+    def test_manual_vat_requires_actual_reference(self):
+        for ref in ("", "   ", "PIN|"):
+            e = self.manual(supplier_ref=ref)
+            self.assertIsNotNone(C.effective_vat(e)[3])
+
+    def test_unticked_cu_number_is_a_manual_reference(self):
+        e = self.manual(supplier_ref="", etr_cu_invoice_no="0040123456789")
+        self.assertIsNone(C.effective_vat(e)[3])
+        self.assertTrue(C.vat_documentation_pending(e))
+        e["etr_received"] = 1
+        self.assertFalse(C.vat_documentation_pending(e))
+
+    def test_unstamped_or_stale_is_not_authorized(self):
+        for fields in (dict(vat_set_by=None), dict(vat_set_on=None), dict(vat_basis=""),
+                       dict(vat_basis=C.vat_basis(800, "Standard 16%"))):
+            self.assertIsNotNone(C.effective_vat(self.manual(**fields))[3])
+
+    def test_exclusions_of_manual_topup_and_wages(self):
+        for fields in (dict(cash_in=1), dict(source_type="Replenishment"),
+                       dict(source_type="Wages Entry"), dict(source_type="Loan")):
+            self.assertFalse(C.has_manual_vat_reference(self.manual(**fields)))
 
 
 def line(name, account, gross, vat=0.0, **kw):

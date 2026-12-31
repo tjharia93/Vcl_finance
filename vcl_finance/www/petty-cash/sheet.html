@@ -7,8 +7,30 @@
 {% endblock %}
 
 {% block page_content %}
-{% if native %}
-<div class="page" data-pc-native="1" data-pc-sheet="{{ doc.name }}" data-pc-revision="{{ revision }}">
+<div class="pc-sheet-shell">
+  <aside class="pc-sheet-sidebar" aria-label="Petty cash navigation">
+    <a class="pc-sidebar-brand" href="/petty-cash/"><span>VCL <strong>Finance</strong></span><small>Petty cash</small></a>
+    <nav class="pc-sidebar-nav" aria-label="Petty cash sections">
+      <a class="pc-sidebar-link" href="/petty-cash/">All weekly sheets</a>
+      <a class="pc-sidebar-link pc-sidebar-current" href="#pc-overview" aria-current="page">Week {{ doc.week_no }} · {{ doc.float or "Cash" }}</a>
+      <div class="pc-sidebar-divider"></div>
+      {% if native %}
+      <a class="pc-sidebar-link" href="#pc-reconciliation">Reconciliation</a>
+      <a class="pc-sidebar-link" href="#pc-transactions">Transactions</a>
+      {% if doc.status == "Draft" or (can_manage and doc.status == "Closed") %}<a class="pc-sidebar-link" href="/petty-cash/entry?name={{ doc.name|urlencode }}">Add entry</a>{% endif %}
+      {% else %}
+      <a class="pc-sidebar-link" href="#pc-vouchers">Voucher register</a>
+      <a class="pc-sidebar-link" href="#pc-parking">Vehicle parking</a>
+      <a class="pc-sidebar-link" href="#pc-bike">Bike fuel</a>
+      <a class="pc-sidebar-link" href="#pc-forklift">Forklift</a>
+      <a class="pc-sidebar-link" href="#pc-wages">Wages &amp; loans</a>
+      <div class="pc-sidebar-divider"></div>
+      <a class="pc-sidebar-link" href="/app/petty-cash-sheet/{{ doc.name|urlencode }}">Open in Desk</a>
+      {% endif %}
+    </nav>
+  </aside>
+  {% if native %}
+<div id="pc-overview" class="page pc-sheet-main" data-pc-native="1" data-pc-sheet="{{ doc.name }}" data-pc-revision="{{ revision }}">
   <div class="page-head">
     <div>
       <h1>Week {{ doc.week_no }} — Ending {% set _we = doc.week_ending|string %}{{ _we[8:10] }}/{{ _we[5:7] }}/{{ _we[0:4] }} <span style="font-size:0.6em;color:#666">[{{ doc.float or "Cash" }}]</span></h1>
@@ -48,7 +70,7 @@
     {% endif %}
   {% endmacro %}
 
-  <div class="pc-cash" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:14px 0">
+  <div id="pc-reconciliation" class="pc-cash" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:14px 0">
     <div style="border:1px solid #D5DAE6;background:#fff;padding:12px 14px">
       <div style="font-weight:600;margin-bottom:6px">Book cash balance</div>
       <div style="color:#6B7280;font-size:.92em;margin-bottom:8px">What the records say. Opening balance less paid plus received.</div>
@@ -173,7 +195,7 @@
   </div>
   {% endif %}
 
-  <div class="section">
+  <div id="pc-transactions" class="section">
     <div class="section-head"><h2>Lines ({{ lines|length }})</h2></div>
     <div style="overflow-x:auto">
       <style>
@@ -278,7 +300,7 @@
 })();
 </script>
 {% else %}
-<div class="page" data-pc-editor="1" data-pc-sheet="{{ doc.name }}">
+<div id="pc-overview" class="page pc-sheet-main" data-pc-editor="1" data-pc-sheet="{{ doc.name }}">
   <div class="page-head">
     <div>
       <h1>Week {{ doc.week_no }} — Ending {{ frappe.format_value(doc.week_ending, {"fieldtype": "Date"}) }} <span style="font-size:0.6em;color:#666">[{{ doc.float or "Cash" }}]</span></h1>
@@ -335,39 +357,30 @@
   </div>
 
   <!-- VOUCHER REGISTER -->
-  <div class="section-card">
+  <div id="pc-vouchers" class="section-card">
     <div class="section-card-head">
       Voucher Register
       <span class="sub">{{ doc.vouchers|length }} rows · cash out by category</span>
     </div>
     <div class="code-legend">
-      <strong>Codes:</strong>
-      TG Transport-Goods <span class="sep">·</span>
-      TE Transport-Employee <span class="sep">·</span>
-      SE Spares/Engineering <span class="sep">·</span>
-      OA Office/Admin <span class="sep">·</span>
-      FD Food <span class="sep">·</span>
-      GP Geeprint <span class="sep">·</span>
-      OT Other
-      <span class="sep">|</span>
-      <span class="red-code">PC</span> = Petty Cash voucher slip received
+      <strong>Supporting documents:</strong> <span class="red-code">PC</span> = Petty Cash voucher slip received
       <span class="sep">·</span>
       <span class="red-code">ETR</span> = KRA ETR receipt received
     </div>
-    <div class="section-card-body" style="overflow-x:auto">
-      <table class="grid-table">
+    <div class="section-card-body pc-register-scroll" style="overflow-x:auto">
+      <table class="grid-table pc-voucher-table">
         <colgroup>
-          <col style="width:32px"><col style="width:100px"><col style="width:90px"><col style="width:180px">
-          <col style="width:90px"><col style="width:110px"><col style="width:40px">
-          <col style="width:40px"><col style="width:40px">
+          <col style="width:34px"><col style="width:126px"><col style="width:92px"><col style="width:29%">
+          <col style="width:150px"><col style="width:116px"><col style="width:44px">
+          <col style="width:44px"><col style="width:44px">
           <col><col style="width:90px">
         </colgroup>
         <thead>
           <tr>
-            <th>#</th><th>Date</th><th>Vch No</th><th>Recipient</th>
+            <th>#</th><th>Date</th><th>Voucher no.</th><th>Recipient / description</th>
             <th class="cat">Category</th>
             <th class="out">Amount (KES)</th>
-            <th class="in">IN?</th>
+            <th class="in" title="Cash received">In</th>
             <th>PC</th><th>ETR</th>
             <th>Notes</th><th>Sign</th>
           </tr>
@@ -382,8 +395,9 @@
             <td class="cat-cell">
               <select name="category">
                 <option value="" {% if not v.category %}selected{% endif %}></option>
+                {% set category_labels = {"TG":"Goods transport","TE":"Staff transport","SE":"Spares / engineering","OA":"Office / admin","FD":"Food","GP":"Geeprint","OT":"Other"} %}
                 {% for code in ["TG","TE","SE","OA","FD","GP","OT"] %}
-                <option value="{{ code }}" {% if v.category==code %}selected{% endif %}>{{ code }}</option>
+                <option value="{{ code }}" {% if v.category==code %}selected{% endif %}>{{ category_labels[code] }}</option>
                 {% endfor %}
               </select>
             </td>
@@ -410,7 +424,7 @@
   </div>
 
   <!-- PARKING -->
-  <div class="section-card">
+  <div id="pc-parking" class="section-card">
     <div class="section-card-head">Vehicle Parking <span class="sub">2 entries per day per vehicle</span></div>
     <div class="section-card-body" style="overflow-x:auto">
       <table class="parking-table">
@@ -455,7 +469,7 @@
 
   <!-- MISC: Bike + Forklift -->
   <div class="misc-grid">
-    <div class="section-card">
+    <div id="pc-bike" class="section-card">
       <div class="section-card-head">Bike Fuel</div>
       <div class="section-card-body" style="overflow-x:auto">
         <table class="grid-table">
@@ -474,7 +488,7 @@
         </table>
       </div>
     </div>
-    <div class="section-card">
+    <div id="pc-forklift" class="section-card">
       <div class="section-card-head">Forklift</div>
       <div class="section-card-body" style="overflow-x:auto">
         <table class="grid-table">
@@ -496,7 +510,7 @@
   </div>
 
   <!-- WAGES & LOANS -->
-  <div class="section-card">
+  <div id="pc-wages" class="section-card">
     <div class="section-card-head">
       Wages &amp; Loans Register
       <span class="sub">Recipient signature on this sheet IS the supporting evidence</span>
@@ -546,5 +560,6 @@
     <a href="/petty-cash/" class="btn btn-ghost">Back</a>
   </div>
 </div>
-{% endif %}
+  {% endif %}
+</div>
 {% endblock %}

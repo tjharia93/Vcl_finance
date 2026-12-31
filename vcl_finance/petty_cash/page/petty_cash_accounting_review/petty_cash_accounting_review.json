@@ -1,0 +1,14 @@
+{
+ "doctype": "Page",
+ "name": "petty-cash-accounting-review",
+ "page_name": "petty-cash-accounting-review",
+ "title": "Petty Cash Accounting Review",
+ "module": "Petty Cash",
+ "standard": "Yes",
+ "system_page": 0,
+ "roles": [
+  {"role": "Accounts User"},
+  {"role": "Accounts Manager"},
+  {"role": "System Manager"}
+ ]
+}

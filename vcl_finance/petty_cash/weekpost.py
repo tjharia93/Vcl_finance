@@ -12,8 +12,8 @@ THE GATES (``preview`` reports every one; posting refuses unless they pass)
    same thing, so a week cannot be approved with entries still open. The gate is checked
    here again because weeks were approved before that rule existed.)
 3. Every line has an **account** (the entry's own, or an approved Posting Map row).
-4. Every line has a **VAT treatment** reviewed, and VAT is only claimed on a line with a
-   receipt. Wages and Loan lines need none.
+4. Every line has a valid **VAT treatment**. Default VAT requires ETR evidence;
+   explicit manual VAT with an invoice reference is also allowed. Wages and Loan lines need none.
 5. The float has a **cash account** for the company.
 6. No cash-IN line is trying to post (money into the tin is posted at the bank).
 
@@ -64,7 +64,7 @@ def _sheet(week_ending, float_name):
 ENTRY_FIELDS = ["name", "txn_date", "float", "company", "source_type", "source_key", "recipient", "notes", "memo",
                 "amount", "cash_in", "status", "cancelled", "posting_account", "qbo_account", "journal_entry",
                 "posted_on", "receipt", "receipt_etr", "pc_received", "etr_received", "etr_cu_invoice_no", "vat_treatment",
-                "vat_amount", "net_amount", "vat_basis", "qbo_queue", "sync_state", "exclude_from_posting",
+                "vat_amount", "net_amount", "vat_basis", "vat_set_by", "vat_set_on", "qbo_queue", "sync_state", "exclude_from_posting",
                 "exclude_reason", "supplier_ref"]
 
 

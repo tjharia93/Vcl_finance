@@ -50,9 +50,13 @@ def _apply(doc, vat_treatment, vat_amount=None, supplier_ref=None):
         net, vat = C.split_vat(doc.amount, vat_treatment, vat_amount)
     except C.VatError as exc:
         frappe.throw(_("{0}: {1}").format(doc.name, str(exc)))
-    if vat and not C.has_evidence(doc.as_dict()):
-        frappe.throw(_("{0} has no ETR with a CU invoice number, so VAT cannot be claimed on it. Tick ETR and type the CU invoice number first.")
-                     .format(doc.name), title=_("No tax invoice"))
+    # Do not manufacture an ETR flag, a CU number or a receipt photo. Accounts
+    # may book the actual invoice manually before its ETR documentation is recorded.
+    reference = (supplier_ref or "").strip()[:140] if supplier_ref is not None else doc.supplier_ref
+    if vat and not C.has_evidence(doc.as_dict()) and not C.manual_invoice_reference(
+            dict(doc.as_dict(), supplier_ref=reference)):
+        frappe.throw(_("{0}: Enter the tax invoice / receipt number before recording VAT. The ETR tick and photo can be completed separately.")
+                     .format(doc.name), title=_("Invoice reference required"))
     doc.vat_treatment = vat_treatment
     doc.vat_amount = vat
     doc.net_amount = net
@@ -109,7 +113,7 @@ def vat_week(week_ending, float_name=None, **kwargs):
     float_name = float_name or kwargs.get("float")
     _VAT_FIELDS = ["name", "txn_date", "float", "company", "source_type", "source_key", "recipient", "notes", "memo",
                 "amount", "cash_in", "status", "receipt", "receipt_etr", "pc_received", "etr_received", "etr_cu_invoice_no",
-                "vat_treatment", "vat_amount", "net_amount", "vat_basis", "supplier_ref", "journal_entry",
+                "vat_treatment", "vat_amount", "net_amount", "vat_basis", "vat_set_by", "vat_set_on", "supplier_ref", "journal_entry",
                 "exclude_from_posting"]
     if float_name:
         # The sheet's lines (mirrored and native), not the week date: May/June sheets
@@ -126,7 +130,8 @@ def vat_week(week_ending, float_name=None, **kwargs):
     for e in rows:
         t, net, vat, problem = C.effective_vat(e)
         out.append(dict(e, effective_treatment=t, effective_net=net, effective_vat=vat, problem=problem,
-                        evidence=C.has_evidence(e), auto=(e["source_type"] in C.AUTO_NOT_APPLICABLE),
+                        evidence=C.has_evidence(e), vat_documentation_pending=C.vat_documentation_pending(e),
+                        auto=(e["source_type"] in C.AUTO_NOT_APPLICABLE),
                         receipt=bool(e.get("receipt")), receipt_etr=bool(e.get("receipt_etr"))))
     return {"week_ending": week_ending, "float": float_name, "treatments": C.TREATMENT_ORDER,
             "entries": out,
